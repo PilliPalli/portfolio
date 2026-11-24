@@ -18,6 +18,7 @@ public class Program
 
         builder.Services.AddSingleton<CommandService>();
         builder.Services.AddScoped<LanguageService>();
+        builder.Services.AddScoped<ChatService>();
         builder.Services.AddSingleton<NavigationService>();
         builder.Services.Configure<PortfolioConfig>(
             builder.Configuration.GetSection("Portfolio"));
