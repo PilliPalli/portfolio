@@ -82,3 +82,10 @@ window.scrollTerminalToBottom = function () {
         el.scrollTop = el.scrollHeight;
     }
 };
+
+window.portfolioChat = {
+    scrollToBottom: function () {
+        const messages = document.getElementById('portfolio-chat-messages');
+        if (messages) messages.scrollTop = messages.scrollHeight;
+    }
+};

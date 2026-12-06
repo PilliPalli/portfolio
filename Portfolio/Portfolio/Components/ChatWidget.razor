@@ -1,0 +1,146 @@
+@inject ChatService Chat
+@inject LanguageService LanguageService
+@inject  IJSRuntime JsRuntime
+@implements IDisposable
+
+@if (Chat.Enabled)
+{
+    <div class="chat-widget" @onkeydown="HandleKey">
+        @if (_open)
+        {
+            <section id="portfolio-chat" class="chat-panel" role="region" aria-label="@T("Portfolio-Assistent", "Portfolio assistant")">
+                <header class="chat-header">
+                    <div><span class="chat-dot" aria-hidden="true"></span> @T("Frag über Moritz", "Ask about Moritz")<small>@T("KI · Portfolio-Wissen", "AI · Portfolio knowledge")</small></div>
+                    <button class="chat-icon" @onclick="Close" aria-label="@T("Schließen", "Close")">×</button>
+                </header>
+                <div class="chat-toolbar">
+                    <button class="chat-text-button" @onclick="Reset" disabled="@_busy">@T("Neuer Chat", "New chat")</button>
+                </div>
+                <div id="portfolio-chat-messages" class="chat-messages" role="log" aria-live="polite" aria-relevant="additions text" aria-busy="@_busy.ToString().ToLowerInvariant()">
+                    @if (_messages.Count == 0)
+                    {
+                        <div class="chat-welcome"><span class="chat-prompt" aria-hidden="true">&gt;_</span><h2>@T("Hallo! Ich helfe dir beim Entdecken.", "Hi! Let’s explore Moritz’s portfolio.")</h2><p>@T("Frag mich nach Ausbildung, Erfahrung, Technologien oder Projekten.", "Ask about education, experience, technologies or projects.")</p></div>
+                        <div class="chat-suggestions">
+                            @foreach (var suggestion in Suggestions)
+                            {
+                                <button @onclick="() => Send(suggestion)">@suggestion <span aria-hidden="true">↗</span></button>
+                            }
+                        </div>
+                    }
+                    @foreach (var entry in _messages)
+                    {
+                        <article class="chat-message @(entry.Role == "user" ? "chat-user" : "chat-assistant")">
+                            <small>@(entry.Role == "user" ? T("Du", "You") : T("Assistent", "Assistant"))</small>
+                            <p>@entry.Content</p>
+                            @if (entry.Sources.Count > 0)
+                            {
+                                <nav class="chat-sources" aria-label="@T("Quellen", "Sources")">
+                                    @foreach (var source in entry.Sources)
+                                    {
+                                        @if (SourceHref(source.Url) is string href)
+                                        {
+                                            <a href="@href" target="@(href.StartsWith('#') ? null : "_blank")" rel="noopener noreferrer">@source.Title ↗</a>
+                                        }
+                                    }
+                                </nav>
+                            }
+                        </article>
+                    }
+                    @if (_busy) { <p class="chat-status" role="status">@T("Antwort wird vorbereitet …", "Preparing an answer …")</p> }
+                </div>
+                @if (_error is not null) { <p class="chat-error" role="alert">@_error</p> }
+                <form class="chat-compose" @onsubmit="Submit" @onsubmit:preventDefault>
+                    <label class="chat-sr-only" for="chat-input">@T("Deine Frage", "Your question")</label>
+                    <input id="chat-input" @ref="_inputElement" @bind="_input" @bind:event="oninput" maxlength="2000" autocomplete="off" placeholder="@T("Was möchtest du wissen?", "What would you like to know?")" disabled="@_busy" />
+                    <button type="submit" disabled="@(_busy || string.IsNullOrWhiteSpace(_input))" aria-label="@T("Senden", "Send")">↑</button>
+                </form>
+                <p class="chat-privacy">@T("KI kann Fehler machen. Fragen werden an den Python-Service und OpenAI gesendet. Verlauf nur in diesem geöffneten Chat.", "AI can make mistakes. Questions are sent to the Python service and OpenAI. History stays in this open chat only.")</p>
+            </section>
+        }
+        <button @ref="_launcher" class="chat-launcher" @onclick="Toggle" aria-expanded="@_open.ToString().ToLowerInvariant()" aria-controls="portfolio-chat"><span aria-hidden="true">&gt;_</span> @T("Frag Moritz’ KI", "Ask Moritz’s AI")</button>
+    </div>
+}
+
+
+@code {
+
+    private bool _open, _busy, _focus, _scroll;
+    private string _language = "de", _input = "";
+    private string? _error;
+    private ElementReference _inputElement, _launcher;
+    private readonly List<Entry> _messages = [];
+    private readonly CancellationTokenSource _lifetime = new();
+
+    private record Entry(string Role, string Content, List<ChatSource> Sources);
+
+    private string T(string de, string en) => _language switch { "en" => en, _ => de };
+    private string[] Suggestions => [T("Welche Technologien nutzt Moritz?", "Which technologies does Moritz use?"),
+        T("Erzähl mir von seinen Projekten.", "Tell me about his projects."),
+        T("Welche Berufserfahrung hat er", "What professional experience does he have")];
+
+    protected override void OnInitialized()
+    {
+        _language = LanguageService.CurrentLanguage == LanguageType.English ? "en" : "de";
+        LanguageService.OnLanguageChanged += LanguageChanged;
+    }
+
+    private void LanguageChanged(LanguageType language)
+    {
+        _language = language == LanguageType.English ? "en" : "de";
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private void Toggle() { _open = !_open; _focus = _open; }
+    private async Task Close() {_open = false; await _launcher.FocusAsync(); }
+    private async Task HandleKey(KeyboardEventArgs args) { if (args.Key == "Escape" && _open) await Close(); }
+    private void Reset() { _messages.Clear(); _error = null; _input = ""; _focus = true; }
+    private Task Submit() => Send(_input);
+
+    private async Task Send(string text)
+    {
+        text = text.Trim();
+        if(_busy || text.Length is 0 or > 2000) return;
+        var history = _messages.TakeLast(6).Select(m => new ChatMessage(m.Role, m.Content)).ToArray();
+        _messages.Add(new Entry("user", text, []));
+        _input = ""; _error = null; _busy = true; _scroll = true;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(40));
+        try
+        {
+            var reply = await Chat.SendAsync(text, _language, history, timeout.Token);
+            _messages.Add(new Entry("assistant", reply.Answer, reply.Sources));
+            if (_messages.Count > 40) _messages.RemoveRange(0, 2);
+        }
+        catch (Exception ex) when (ex is ChatException or HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
+        {
+            _messages.RemoveAt(_messages.Count - 1);
+            _input = text;
+            _error = (ex as ChatException)?.Code switch
+            {
+                "rate_limit" => T("Zu viele Fragen. Bitte warte eine Minute.", "Too many questions. Please wait a minute."),
+                "spend_limit" => T("Das Ausgabenlimit des Assistenten ist erreicht. Aktuell sind keine weiteren Antworten möglich.", "The assistant’s spending limit has been reached. Further answers are currently unavailable."),
+                "openai_quota" => T("Das API-Kontingent des Assistenten ist ausgeschöpft. Aktuell sind keine weiteren Antworten möglich.", "The assistant’s API quota is exhausted. Further answers are currently unavailable."),
+                "upstream_rate_limit" => T("Der KI-Dienst erhält gerade zu viele Anfragen. Bitte versuche es etwas später erneut.", "The AI service is receiving too many requests. Please try again shortly."),
+                "context_too_large" => T("Bitte kürze die Frage oder starte einen neuen Chat.", "Please shorten your question or start a new chat."),
+                _ => T("Der Assistent ist gerade nicht erreichbar. Bitte später erneut versuchen.", "The assistant is unavailable. Please try again later.")
+            };
+        }
+        finally { _busy = false; _focus = true; _scroll = true; }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_open || _lifetime.IsCancellationRequested) return;
+        if (_focus && !_busy) { _focus = false; await _inputElement.FocusAsync(); }
+        if (_scroll) {_scroll  = false; await JsRuntime.InvokeVoidAsync("portfolioChat.scrollToBottom"); }
+    }
+
+    private static string? SourceHref(string url)
+    {
+        if (url is "/cv/cv_de.pdf" or "/cv/cv_en.pdf") return url[1..];
+        return url is "#about" or "#experience" or "#skills" or "#projects" or "#contact" || (Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == "https" && uri.Host == "github.com" && uri.AbsolutePath.StartsWith("/PilliPalli/", StringComparison.Ordinal)) ? url : null;
+    }
+
+    public void Dispose() { LanguageService.OnLanguageChanged -= LanguageChanged; _lifetime.Cancel(); _lifetime.Dispose(); }
+
+}
