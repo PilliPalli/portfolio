@@ -1,14 +1,14 @@
 @inject ChatService Chat
 @inject LanguageService LanguageService
 @inject  IJSRuntime JsRuntime
-@implements IDisposable
+@implements IAsyncDisposable
 
 @if (Chat.Enabled)
 {
     <div class="chat-widget" @onkeydown="HandleKey">
         @if (_open)
         {
-            <section id="portfolio-chat" class="chat-panel" role="region" aria-label="@T("Portfolio-Assistent", "Portfolio assistant")">
+            <dialog id="portfolio-chat" class="chat-panel" @ref="_panel" aria-label="@T("Portfolio-Assistent", "Portfolio assistant")">
                 <header class="chat-header">
                     <div><span class="chat-dot" aria-hidden="true"></span> @T("Frag über Moritz", "Ask about Moritz")<small>@T("KI · Portfolio-Wissen", "AI · Portfolio knowledge")</small></div>
                     <button class="chat-icon" @onclick="Close" aria-label="@T("Schließen", "Close")">×</button>
@@ -39,7 +39,7 @@
                                     {
                                         @if (SourceHref(source.Url) is string href)
                                         {
-                                            <a href="@href" target="@(href.StartsWith('#') ? null : "_blank")" rel="noopener noreferrer">@source.Title ↗</a>
+                                            <a @onclick="() => FollowSource(href)" href="@href" target="@(href.StartsWith('#') ? null : "_blank")" rel="noopener noreferrer">@source.Title ↗</a>
                                         }
                                     }
                                 </nav>
@@ -54,8 +54,11 @@
                     <input id="chat-input" @ref="_inputElement" @bind="_input" @bind:event="oninput" maxlength="2000" autocomplete="off" placeholder="@T("Was möchtest du wissen?", "What would you like to know?")" disabled="@_busy" />
                     <button type="submit" disabled="@(_busy || string.IsNullOrWhiteSpace(_input))" aria-label="@T("Senden", "Send")">↑</button>
                 </form>
-                <p class="chat-privacy">@T("KI kann Fehler machen. Fragen werden an den Python-Service und OpenAI gesendet. Verlauf nur in diesem geöffneten Chat.", "AI can make mistakes. Questions are sent to the Python service and OpenAI. History stays in this open chat only.")</p>
-            </section>
+                <p class="chat-privacy">
+                    @T("KI kann Fehler machen. Fragen und Verlauf gehen an Render und OpenAI.", "AI can make mistakes. Questions and context go to Render and OpenAI.")
+                    <a href="datenschutz" target="_blank" rel="noopener noreferrer">@T("Datenschutz", "Privacy") ↗</a>
+                </p>
+            </dialog>
         }
         <button @ref="_launcher" class="chat-launcher" @onclick="Toggle" aria-expanded="@_open.ToString().ToLowerInvariant()" aria-controls="portfolio-chat"><span aria-hidden="true">&gt;_</span> @T("Frag Moritz’ KI", "Ask Moritz’s AI")</button>
     </div>
@@ -64,10 +67,10 @@
 
 @code {
 
-    private bool _open, _busy, _focus, _scroll;
+    private bool _mobile, _open, _opening, _busy, _focus, _scroll;
     private string _language = "de", _input = "";
     private string? _error;
-    private ElementReference _inputElement, _launcher;
+    private ElementReference _inputElement, _launcher, _panel;
     private readonly List<Entry> _messages = [];
     private readonly CancellationTokenSource _lifetime = new();
 
@@ -90,8 +93,20 @@
         _ = InvokeAsync(StateHasChanged);
     }
 
-    private void Toggle() { _open = !_open; _focus = _open; }
-    private async Task Close() {_open = false; await _launcher.FocusAsync(); }
+    private async Task Toggle()
+    {
+        if (_open) await Close();
+        else _open = _opening = true;
+    }
+    private async Task Close()
+    {
+        if (!_open) return;
+        _open = false;
+        await JsRuntime.InvokeVoidAsync("portfolioChat.detach");
+        await _launcher.FocusAsync(preventScroll: true);
+    }
+
+    private Task FollowSource(string href) => href.StartsWith('#') ? Close() : Task.CompletedTask;
     private async Task HandleKey(KeyboardEventArgs args) { if (args.Key == "Escape" && _open) await Close(); }
     private void Reset() { _messages.Clear(); _error = null; _input = ""; _focus = true; }
     private Task Submit() => Send(_input);
@@ -125,13 +140,19 @@
                 _ => T("Der Assistent ist gerade nicht erreichbar. Bitte später erneut versuchen.", "The assistant is unavailable. Please try again later.")
             };
         }
-        finally { _busy = false; _focus = true; _scroll = true; }
+        finally { _busy = false; _focus = !_mobile; _scroll = true; }
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (!_open || _lifetime.IsCancellationRequested) return;
-        if (_focus && !_busy) { _focus = false; await _inputElement.FocusAsync(); }
+        if (_opening)
+        {
+            _opening = false;
+            _mobile = await JsRuntime.InvokeAsync<bool>("portfolioChat.attach", _panel);
+            _focus = !_mobile;
+        }
+        if (_focus && !_busy) { _focus = false; await _inputElement.FocusAsync(preventScroll: true); }
         if (_scroll) {_scroll  = false; await JsRuntime.InvokeVoidAsync("portfolioChat.scrollToBottom"); }
     }
 
@@ -141,6 +162,12 @@
         return url is "#about" or "#experience" or "#skills" or "#projects" or "#contact" || (Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == "https" && uri.Host == "github.com" && uri.AbsolutePath.StartsWith("/PilliPalli/", StringComparison.Ordinal)) ? url : null;
     }
 
-    public void Dispose() { LanguageService.OnLanguageChanged -= LanguageChanged; _lifetime.Cancel(); _lifetime.Dispose(); }
+    public async ValueTask DisposeAsync()
+    {
+        LanguageService.OnLanguageChanged -= LanguageChanged;
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+        if (_open) await JsRuntime.InvokeVoidAsync("portfolioChat.detach");
+    }
 
 }
