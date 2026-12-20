@@ -84,6 +84,39 @@ window.scrollTerminalToBottom = function () {
 };
 
 window.portfolioChat = {
+    detach() {},
+    attach(panel) {
+        const mobile = matchMedia('(max-width: 768px), (pointer: coarse)');
+        const viewport = window.visualViewport;
+        const update = () => {
+            panel.style.setProperty('--chat-top', (viewport?.offsetTop ?? 0) + 'px');
+            panel.style.setProperty('--chat-height', (viewport?.height ?? innerHeight) + 'px');
+        };
+        const layout = () => {
+            panel.close();
+            document.documentElement.classList.toggle('chat-locked', mobile.matches);
+            if (mobile.matches) panel.showModal();
+            else panel.show();
+            update();
+        };
+        const events = new AbortController();
+        const options = { signal: events.signal };
+        panel.addEventListener('cancel', event => {
+            event.preventDefault();
+            panel.querySelector('.chat-icon').click();
+        }, options);
+        mobile.addEventListener('change', layout, options);
+        viewport?.addEventListener('resize', update, options);
+        viewport?.addEventListener('scroll', update, options);
+        window.addEventListener('resize', update, options);
+        layout();
+        window.portfolioChat.detach = () => {
+            events.abort();
+            panel.close();
+            document.documentElement.classList.remove('chat-locked');
+        };
+        return mobile.matches;
+    },
     scrollToBottom: function () {
         const messages = document.getElementById('portfolio-chat-messages');
         if (messages) messages.scrollTop = messages.scrollHeight;
