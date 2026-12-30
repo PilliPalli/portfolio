@@ -1,10 +1,8 @@
 # Portfolio
 
-> Willkommen in meinem interaktiven, zweisprachigen Entwicklerportfolio!
+> Ich bin **Moritz Kreis**. Auf meiner Website zeige ich, welche Software ich entwickle, mit welchen Technologien ich arbeite und wie mein Weg in die Softwareentwicklung aussah.
 >
-> Ich bin **Moritz Kreis** und stelle auf dieser Website meine Projekte, Fähigkeiten und meinen bisherigen Werdegang als Softwareentwickler vor. Mein Portfolio verbindet eine klassische Navigation mit einem interaktiven Terminal, über das Besucher die Website erkunden, Informationen abrufen und meinen Lebenslauf herunterladen können.
->
-> Entwickelt habe ich das Projekt mit **Blazor WebAssembly und .NET 10**.
+> Du kannst durch die Seite scrollen, mein Portfolio mit Terminalbefehlen erkunden oder meinem **KI-Assistenten** direkt eine Frage stellen. Alle drei Möglichkeiten stehen auf Deutsch und Englisch zur Verfügung.
 
 🌐 **[Mein Portfolio besuchen](https://moritz-kreis.de)**
 
@@ -16,11 +14,22 @@ Mein Portfolio bietet folgende Funktionen:
 
 - Responsive Portfolio-Ansicht mit den Bereichen Über mich, Erfahrung, Projekte und Kontakt
 - Interaktives Terminal mit Unix-ähnlichen Befehlen und Befehlshistorie
+- KI-Chat mit Folgefragen und Quellenlinks
 - Virtuelles Dateisystem zum Erkunden der Portfolio-Inhalte
 - Umschaltung zwischen Deutsch und Englisch
 - Download meines Lebenslaufs als deutsche oder englische PDF
 - Zufällige Fun Facts über eine externe API
 - Automatisches Deployment über GitHub Actions
+
+### KI-Assistent
+
+Über **„Frag Moritz’ KI“** unten rechts öffnest du den Chat. Wenn du zum Beispiel wissen möchtest, wie ich C# einsetze, kannst du direkt nachfragen:
+
+- „Welche Projekte hat Moritz mit C# entwickelt?“
+- „Welches davon nutzt eine Datenbank?“
+- „Wo finde ich den Quellcode?“
+
+Als Wissensbasis habe ich Informationen über meine Ausbildung, meine Berufserfahrung und meine Projekte in einer JSON-Datei zusammengestellt. Der Assistent soll offen sagen, wenn ihm eine Information fehlt. Je nach Frage verlinkt er passende Abschnitte im Portfolio, GitHub-Projekte oder meinen Lebenslauf.
 
 ### Terminal-Befehle
 
@@ -49,28 +58,32 @@ Für die Entwicklung meines Portfolios verwende ich folgende Technologien:
 | Kategorie | Technologie |
 |---|---|
 | Framework | Blazor WebAssembly auf .NET 10 |
-| Sprache | C# |
+| Sprachen | C# im Frontend, Python im Backend |
+| KI-Assistent | FastAPI, OpenAI API und JSON-Wissensbasis |
 | UI | Razor Components, HTML5 und CSS3 |
 | Browser-Integration | JavaScript Interop |
 | Tests | xUnit und NSubstitute |
-| Hosting | GitHub Pages |
+| Hosting | GitHub Pages für die Website, Render für die Chat-API |
 | CI/CD | GitHub Actions |
 
 ---
 
 ## 🏗 Architektur
 
-Ich habe mein Portfolio als vollständig clientseitige **Blazor-WebAssembly-Anwendung** entwickelt.
+Das Frontend läuft mit **Blazor WebAssembly und .NET 10** direkt im Browser. Für den Chat habe ich ein separates [FastAPI-Backend](https://github.com/PilliPalli/portfolio-ai-backend) entwickelt.
 
 Die Benutzeroberfläche besteht aus Razor Components. Für die Verwaltung der Navigation, der Spracheinstellungen und des Terminalzustands verwende ich separate Services.
 
 Die Terminalbefehle habe ich über ein gemeinsames Command-Modell umgesetzt. Um die Navigation innerhalb des Terminals zu ermöglichen, verwende ich außerdem ein virtuelles Dateisystem.
+
+Beim Absenden übermittelt `ChatService` die Frage, die gewählte Sprache und bis zu drei vorherige Frage-Antwort-Paare an mein Backend. So kann der Assistent Folgefragen verstehen. Das Backend prüft die Eingabe, begrenzt die Anfragen und ruft die OpenAI API mit den Portfolio-Informationen auf. Es ergänzt die Antwort um die passenden Links aus meiner Wissensbasis. Der API-Schlüssel bleibt auf dem Server.
 
 Browserfunktionen wie das Herunterladen meines Lebenslaufs binde ich über JavaScript Interop ein.
 
 ```text
 Razor Components
 ├── Sections und Navigation
+├── ChatWidget → ChatService → POST /api/chat
 └── Terminal
     ├── CommandService
     ├── Commands
@@ -86,12 +99,13 @@ Razor Components
 ```text
 Portfolio/
 ├── Portfolio/
-│   ├── Components/              # Navigation, Portfolio-Bereiche und Karten
+│   ├── Components/              # Navigation, Portfolio-Bereiche und ChatWidget
+│   ├── Configuration/           # FeatureFlag für den KI-Assistenten
 │   ├── Layout/                  # Gemeinsames Seitenlayout
 │   ├── Models/
 │   │   └── Commands/            # Implementierungen der Terminalbefehle
-│   ├── Pages/                   # Start- und Fehlerseite
-│   ├── Services/                # Navigation, Sprache, Terminal und Dateisystem
+│   ├── Pages/                   # Startseite, Datenschutz und Fehlerseite
+│   ├── Services/                # Navigation, Sprache, Terminal und ChatService
 │   ├── wwwroot/
 │   │   ├── css/                 # Globales Styling
 │   │   ├── cv/                  # Lebensläufe auf Deutsch und Englisch
@@ -142,13 +156,16 @@ dotnet test Portfolio/Portfolio.sln
 
 Für den lokalen Start meines Portfolios ist keine zusätzliche Konfiguration notwendig.
 
-Allgemeine Blazor-Einstellungen befinden sich in:
+In `Portfolio/Portfolio/wwwroot/appsettings.json` ist standardmäßig die gehostete Chat-API eingetragen. Wenn du das Portfolio lokal ausprobierst, werden Chatfragen also ebenfalls an diesen Dienst gesendet.
 
-`Portfolio/Portfolio/wwwroot/appsettings.json`
+- Mit `Chat:Enabled` auf `false` kannst du den Chat ausblenden.
+- Über `Chat:ApiBaseUrl` kannst du ein eigenes Backend anbinden. Trage dafür die Basisadresse ohne `/api/chat` ein und erlaube im Backend die Adresse des Frontends als Origin.
+
+Wie du das Backend lokal startest und auf Render bereitstellst, beschreibe ich in der [Backend-README](https://github.com/PilliPalli/portfolio-ai-backend#readme).
 
 ### Deployment
 
-Für das automatische Deployment verwende ich **GitHub Actions**.
+Für das Deployment der [öffentlichen Portfolio-Website](https://github.com/PilliPalli/portfolio) verwende ich **GitHub Actions**.
 
 Bei einem Push auf den Branch `main` wird mein Deployment-Workflow gestartet. Dieser erstellt die Anwendung mit .NET 10 und veröffentlicht den Inhalt von `dist/wwwroot` auf dem Branch `gh-pages`.
 
@@ -162,4 +179,4 @@ Meine Website ist anschließend über meine eigene Domain erreichbar:
 
 ## 📸 Screenshots
 
-![Startseite meines Terminal-Portfolios](docs/images/portfolio-home.png)
+![Meine Startseite mit interaktivem Terminal und der Schaltfläche „Frag Moritz’ KI“ unten rechts](docs/images/portfolio-ai-assistant.png)
